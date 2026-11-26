@@ -49,7 +49,7 @@
   - [Signed-image boundary](#signed-image-boundary)
   - [Secure-data blobs](#secure-data-blobs)
   - [Module map](#module-map)
-  - [FWSEC-LIC unit map](#fwseclic-unit-map)
+  - [FWSEC-LIC unit map](#fwsec-lic-unit-map)
 - [Firmware inventory](#firmware-inventory)
 - [FMC encryption and key search](#fmc-encryption-and-key-search)
   - [The four layers](#the-four-layers)
@@ -430,8 +430,13 @@ and is not software-recoverable. The debug FMC is the only software-key target.
 
 ### The published test-key family
 
-The older SEC2 debug booters use AES-128-ECB with test key #37, a permutation of
-the 16 MD5 initialization-vector bytes. The public known-answer test is:
+The Ada and Ampere debug booters use AES-128-ECB with test key #37,
+`csecret(37)`. Read backwards, it is a hand-typed hex ladder:
+`FEDCBA9876543210`, `23456789`, `ABCDEF`, then `0x25`, its own table index.
+Its bytes are the 16 MD5 initialization-vector bytes with `0x01` replaced by
+`0x25`, so the key is not itself one of the permutations ([the test key's
+structure](../experiments/19_ada-reference-decrypt.md#191-the-test-key-its-structure-and-the-known-answer)).
+The public known-answer test is:
 
 ```text
 AES-ECB(key37, 00 * 16) = 717d1494eaca317ff106195258b38377
@@ -484,11 +489,14 @@ search](../experiments/07_plaintext-corpus.md#0710-the-fmc-key-search-comes-back
 
 ### What decryption buys
 
-The FMC is the PL3 bootloader that parses the COT and `WprMeta` and loads the
-GSP-RM. Its code is the static PL3 corpus: parsers, copy routines, and gadgets.
-Production and debug code are identical, so the debug FMC is enough for static
-analysis. It does not give execution on a retail card, which still needs debug
-fuse state, and it does not give the production key.
+The FMC is the PL3 bootloader that parses `WprMeta` and loads the GSP-RM. Its
+code is the static PL3 corpus: parsers, copy routines, and gadgets. In the 615
+package the production and debug FMC are the same image signed twice, and in
+595 their layouts match, so a decrypted debug FMC would stand in for the
+production code in static analysis ([the 615
+corpus](../experiments/16_crypto-model-compare.md#166-the-615-corpus-splits-and-resigns-the-fmc)).
+It does not give execution on a retail card, which still needs debug fuse
+state, and it does not give the production key.
 
 No key was recovered. Do not read the negative searches as a partial key or a
 pending release.

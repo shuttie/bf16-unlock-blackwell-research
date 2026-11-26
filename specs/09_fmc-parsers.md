@@ -2,9 +2,10 @@
 
 ## At a glance
 
-- **Scope.** The checks the FMC (first-stage mutable firmware) applies to the
-  host boot inputs: the COT, `WprMeta`, the `GspRmBoot` image and its signature
-  section, the GSP-RM image, and the heap layout. It covers the check order, the
+- **Scope.** The checks that secure firmware applies to the host boot inputs.
+  The FSP (the security processor) checks the COT; the FMC (first-stage mutable
+  firmware) checks `WprMeta`, the `GspRmBoot` image and its signature section,
+  the GSP-RM image, and the heap layout. It covers the check order, the
   signature section map, the pointer rules, and the codes.
 - **Bench.** Two RTX 5090s (GB202, `10de:2b85`), driver and GSP-RM 595.91.07,
   one module reload per field. The firmware-version differences say so in the
@@ -18,9 +19,9 @@
 
 **The short version.**
 
-- The FMC checks the inputs in a fixed order: COT and FSP fields, `WprMeta`
-  version and geometry, the signature section and the radix3 pointer, the image
-  authentication, then the heap layout.
+- The inputs are checked in a fixed order. The FSP checks the COT fields; the
+  FMC then checks `WprMeta` version and geometry, the signature section and the
+  radix3 pointer, the image authentication, and the heap layout.
 - The checks are alignment, exact value, bounds, or authentication. The size
   fields are not exact lengths: `sizeOfBootloader` is 4 KiB-aligned, and the
   signature record size is a `[0x180, 0x200]` window.
@@ -46,7 +47,8 @@
 
 ## Check order
 
-The FMC consumes the host inputs in this order. A clean pre-authentication
+Secure firmware consumes the host inputs in this order. The FSP takes the
+first three rows. A clean pre-authentication
 refusal recovers with a module reload; an authentication failure can leave
 [WPR2](01_boot-chain.md#failure-modes) armed; the heap wild value wedges.
 

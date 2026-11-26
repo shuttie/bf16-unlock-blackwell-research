@@ -77,8 +77,28 @@ reads `FEAT_READOUT_1 = 0` and every arithmetic speed fuse at 0.
 
 - **What the cap affects.** Compute-bound FP16/BF16 work that uses FP32
   accumulation: prefill, long-context inference, diffusion, LoRA, and training.
-- **What it does not affect.** Token decode, FP8/FP4/INT8, or kernels that use
-  FP16 accumulation.
+- **What it does not affect.** Token decode, INT8, or kernels that accumulate
+  in FP16. FP8 depends on the instruction; see the next table.
+
+**The clamp keys on the opcode class.** A public measurement on a mobile GB206
+ran register-resident kernels with their compiled instructions checked, and
+split the tensor matrix multiply-accumulate (MMA) instructions by opcode
+(nv-uefi-unlocker issue 283, 2026-11-23):
+
+| Instruction | Inputs → accumulator | Ratio to full rate |
+|---|---|---:|
+| `HMMA.16816.F16` | FP16 → FP16 | 0.962 |
+| `HMMA.16816.F32` | FP16 or BF16 → FP32 | 0.498 |
+| `HMMA.1688.F32.TF32` | TF32 → FP32 | 0.498 |
+| `QMMA.16832.F16.E4M3` | FP8 → FP16 | 0.962 |
+| `QMMA.16832.F32.E4M3` | FP8 → FP32, unscaled | 0.498 |
+| `QMMA.SF.16832.F32.E4M3` | block-scaled FP8 → FP32 | 0.955 |
+
+The gate keys on the instruction that issues, not on the accumulator alone.
+cuBLASLt 13.2 sends FP8 with FP32 accumulation to the block-scaled instruction
+and measures full rate; 12.8 sends the unscaled one and measures half. An FP8
+GEMM at full rate on CUDA 13.2 or newer is not evidence of an unlock. The split
+is not measured on GB202.
 
 ## Privilege levels and the PLM
 
@@ -319,8 +339,20 @@ the host driver or GSP-RM. [The FUSE/rate
 test](../experiments/01_software-register-writes.md#014-the-fuse-shadow-and-the-inert-modifier)
 shows the register is writable and reasserted; [the static
 pass](../experiments/08_assessment-and-cross-checks.md#087-static-pass-over-feat-and-fsp)
-finds no RM writer by literal reference. The computed-offset forms are still
-unrun ([the static audit](../experiments/02_registry-and-static-audit.md#021-static-scan-finds-no-rate-register-reference)).
+finds no RM writer by literal reference. The `lui+addi` forms over
+`0x820000`–`0x824000` find none either ([the handler
+resolution](../experiments/26_fwseclic-handler-resolution.md#263-no-certificate-parser-in-the-readable-quarter)).
+
+The registry speed keys reach the `SS0`/`SS1` write and drop. With
+`RMOverrideSmSpeedSelect` set, the measured bank and rate do not change
+([the registry
+sweep](../experiments/02_registry-and-static-audit.md#024-speed-select-keys-are-inert-on-hardware)),
+and a reader's trace of the 595.91.07 image shows why that is the whole
+story. The key's marker gates a computed-slot call of the RM's `SS0`/`SS1`
+write method at engine start (this repo's tracker, issue 3). On GA10x the stock
+path aims the same key at `SM_ISSUE_RATE_MODIFIER`, and forcing that register
+to 0 moved FFMA by 0.4% (the CMP 170HX wiki's compute-throttle page). Whether
+`0x504204` still limits a card that is already unlocked is an open A/B there.
 
 The host driver is telemetry, not a lever. It fetches the nine selectors at GR
 init and caches them; its only FEAT-bank access is the `0x823814` ECC readout.
@@ -335,6 +367,7 @@ reset or COT path.
 | Consumer Ampere | `0x00400080` | 1 | half |
 | Ada | `0x00410080` | not dumped | half |
 | GB202/GB203M | `0x00c36180` | 3 | ~half |
+| GB205, mobile GB206 (public dumps) | `0x00c36180` | 3 | ~half, 0.498 per opcode |
 | RTX PRO 6000 (measured) | `0x00000000` | 0 | full (518 TF/s) |
 
 On every generation with a public dump, the readout mirrors the fuse words, and
@@ -426,6 +459,10 @@ decode](../experiments/01_software-register-writes.md#015-the-permission-mask-ad
   the same sequence on parts whose `FUSE_EN_SW_OVERRIDE` also reads `0`
   ([the two override paths](#the-two-override-paths)); the local measurement
   needs a PL3 write to [`FEAT_OVR_PLM`](#feat-bank).
+- Whether enforcement is microcode or silicon. The
+  [opcode-class split](#the-cap-is-product-segmentation) fits an issue-time
+  gate and does not tell the two apart.
+- Which instructions GB202 clamps. The split is measured on a mobile GB206.
 
 ## What would count as an unlock
 
@@ -433,9 +470,14 @@ decode](../experiments/01_software-register-writes.md#015-the-permission-mask-ad
 2. `FEAT_READOUT_1` decodes to zero selectors on the Blackwell layout the PRO
    6000 uses.
 3. `SS0`/`SS1` read back the intended values.
-4. BF16→FP32 issue rate is about 440 TF/s, with FP16→FP16, INT8, FP8, and scalar
-   controls unchanged.
-5. A matched BF16 GEMM shows a real gain with numerical validation.
+4. BF16→FP32 issue rate is about 440 TF/s. FP16→FP16, INT8, block-scaled FP8,
+   and the scalar controls are unchanged. TF32 and unscaled FP8→FP32 move with
+   BF16→FP32, if GB202 splits like the mobile GB206
+   ([the opcode-class table](#the-cap-is-product-segmentation)).
+5. A matched BF16 GEMM with a pinned kernel shows a real gain with numerical
+   validation. On an unlocked 4090 the default PyTorch BF16 matmul reads flat,
+   because the cuBLAS heuristic picks a 64×64 tile that is limited by L2
+   traffic (Zagitta's gpu-unlock issue 308).
 6. The override survives an FLR, a driver reload, and a device enable; the driver
    loads without GPU or GSP errors.
 7. It reproduces on a second cold boot and a second card.

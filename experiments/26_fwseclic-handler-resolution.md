@@ -22,7 +22,7 @@
 - The FWSEC-LIC plaintext unit is three parts: an error-decode and helper head,
   a loader middle of about 200 functions, and the shared log-thunk tail, with
   153 call entries from the surrounding RM
-  ([26.2](#262-the-fwseclic-unit-in-three-parts)).
+  ([26.2](#262-the-fwsec-lic-unit-in-three-parts)).
 - No certificate parser exists in the readable quarter. No `BCRT2X`/`CERT20`/
   `CERT21`/HULK signature, no FEAT-bank register constant in any form, no DEVID
   match list. The scan is validated against constants that do exist
@@ -47,7 +47,7 @@
 | ID | Experiment | Result |
 |---|---|---|
 | 26.1 | [The cluster resolves to a log-thunk field](#261-the-cluster-resolves-to-a-log-thunk-field) | 127 refs, one field, one writer |
-| 26.2 | [The FWSEC-LIC unit in three parts](#262-the-fwseclic-unit-in-three-parts) | Head, loader middle, thunk tail |
+| 26.2 | [The FWSEC-LIC unit in three parts](#262-the-fwsec-lic-unit-in-three-parts) | Head, loader middle, thunk tail |
 | 26.3 | [No certificate parser in the readable quarter](#263-no-certificate-parser-in-the-readable-quarter) | Signatures, registers, DEVID all absent |
 | 26.4 | [The readable layer is the loader](#264-the-readable-layer-is-the-loader) | Stride walkers and a loader object |
 

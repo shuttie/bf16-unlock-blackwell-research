@@ -4,7 +4,8 @@
 
 - **Scope.** Reset through the FSP (security processor), GSP BootROM, FMC
   (first-stage mutable GPU firmware), and GSP-RM (main GPU firmware); the
-  host-built boot inputs; the suspend/resume path.
+  host-built boot inputs; the suspend/resume path; the post-boot HS-binary
+  load.
 - **Bench.** Stock RTX 5090 (GB202, `10de:2b85`), driver and GSP-RM 595.91.07,
   two cards, unless the sentence says otherwise.
 - **Evidence.** Measured claims link to the experiment that established them.
@@ -17,11 +18,15 @@
   GSP-RM is plaintext at PL2.
 - The host sends three structures: the chain-of-trust (COT) message, `WprMeta`,
   and `SRMeta`.
-- The FMC checks COT size, offset alignment, hash, key, and `WprMeta` geometry.
-  It does not check the heap size against GSP-RM's needs.
+- The FSP checks the COT size, offset alignment, hash, key, and container
+  binding. The FMC checks `WprMeta` and does not check the heap size against
+  GSP-RM's needs.
 - No GB20x SEC2 booter ships. The Ada-era SEC2 route is gone.
 - Suspend/resume reuses the cold-boot COT and the already-mapped GSP-RM image.
   Only the restored state can change what runs.
+- After boot, GSP-RM can ask the driver to run a Heavy-Secured binary on the
+  GSP falcon. The boot ROM verifies the code. No experiment here has caught
+  the event.
 
 **In this spec.**
 
@@ -33,6 +38,7 @@
 - [FMC container](#fmc-container): header, signature envelope, and keys.
 - [FSP command surface](#fsp-command-surface): the live commands and framing.
 - [SEC2](#sec2): why the Ada-era route is gone.
+- [HS-binary load](#hs-binary-load): the post-boot request from GSP-RM.
 - [Failure modes](#failure-modes): the four classes.
 - [Firmware inventory](#firmware-inventory): what ships.
 - [Evidence map](#evidence-map): which record supports each fact.
@@ -52,9 +58,9 @@ FSP (immutable ROM, PL3)
 
 | Stage | Origin | Privilege | Role | Code obtainable |
 |---|---|---|---|---|
-| FSP | Immutable ROM | PL3 / Heavy Secure | Runs first; hardware root of trust | No |
+| FSP | Immutable ROM | PL3 / Heavy Secure | Runs first; hardware root of trust; checks the COT and boots the FMC | No |
 | GSP BootROM | Immutable ROM | PL3 / Heavy Secure | Verifies and starts the FMC | No |
-| FMC | Host-supplied, signed, encrypted | PL3 / Heavy Secure | Parses COT and `WprMeta`; loads GSP-RM | Encrypted |
+| FMC | Host-supplied, signed, encrypted | PL3 / Heavy Secure | Parses `WprMeta`; loads GSP-RM | Encrypted |
 | GSP-RM | Host-supplied, signed, plaintext | PL2 / Light Secure | Main GPU firmware | Yes |
 
 The order comes from the public kernel documentation; an August 2026 correction
@@ -146,7 +152,8 @@ alignment are enforced. See [the layout
 test](../experiments/05_fmc-fsp-boot-inputs.md#059-cot-offset-positions-the-whole-layout)
 and [the 1 GiB window](../experiments/05_fmc-fsp-boot-inputs.md#0510-placement-window-reaches-1-gib).
 
-**Hash and key are authenticated.**
+**The FSP authenticates the hash and key.** Both refusals arrive in the FSP's
+response to the COT command.
 
 - A one-bit flip in `hash384[0]` draws `0x377`.
 - A self-signed P-384 pair over the correct hash draws `0x1db`, before the
@@ -275,7 +282,8 @@ test](../experiments/06_sr-resume.md#062-a-bad-srmeta-magic-hangs-the-resume).
 
 **Resume reuse.** The resume boot re-sends the existing `pCotPayload` and
 keeps the mapped GSP-RM image on `KGSP_BOOT_MODE_SR_RESUME`; it does not
-re-read the firmware file. Only the restored state can change what runs. See
+re-read the firmware file. Only the restored state can change what runs.
+Whether the FSP verifies the re-sent COT again is untested. See
 [the COT key test](../experiments/05_fmc-fsp-boot-inputs.md#0518-cot-public-key-anchored).
 
 ## FMC container
@@ -301,12 +309,15 @@ layout](../experiments/07_plaintext-corpus.md#0710-the-fmc-key-search-comes-back
 **Signature envelope.** The `0xF8` bytes before a signed container are:
 
 ```
-publickey[97] || pad[7] || signature[96] || hash[48] || container
+publickey[104] || signature[96] || hash[48] || container
 ```
 
-The key is an uncompressed P-384 point, the signature is `r || s`, and the hash
-is SHA-384 over the whole container including its header. Both shipped keys
-verify with OpenSSL.
+The key record is 104 bytes, a 97-byte uncompressed P-384 point and a 7-byte
+tail that is zero on the GB202 and GB100 containers. An earlier reading called
+the tail padding. The signature is `r || s`, and the hash is SHA-384 over the
+whole container including its header. Both shipped keys verify with OpenSSL.
+The corrected record is in [the container
+census](../experiments/16_crypto-model-compare.md#165-the-container-census-names-the-chips-and-the-keys).
 
 | Key | First bytes | Signs |
 |---|---|---|
@@ -320,10 +331,11 @@ encryption key is not in any package. See [the signature
 analysis](../experiments/07_plaintext-corpus.md#074-fmc-container-format-and-signature)
 and [the key search](../experiments/07_plaintext-corpus.md#0710-the-fmc-key-search-comes-back-negative).
 
-**Container binding.** The FMC container is bound to the COT hash. A one-byte
-change to the plaintext header or the ciphertext body draws `0x33` while the
-COT hash is stock; the FSP does not decrypt in place or scrub the buffer. A
-corrupted ciphertext never reaches the decrypted image. See [the tampered
+**Container binding.** The FSP binds the FMC container to the COT hash. A
+one-byte change to the plaintext header or the ciphertext body draws `0x33`
+while the COT hash is stock; the FSP does not decrypt in place or scrub the
+buffer. A corrupted ciphertext never reaches the decrypted image. See [the
+tampered
 container](../experiments/05_fmc-fsp-boot-inputs.md#0519-fmc-container-read-back-and-tampered).
 
 The full container format, signature envelope, and key search are in
@@ -331,19 +343,33 @@ The full container format, signature envelope, and key search are in
 
 ## FSP command surface
 
-Only three NVDM commands are live on GB202:
+The 595 driver sends three NVDM commands on GB202:
 
 | Command | ID | Purpose |
 |---|---|---|
 | COT | `0x14` | Boot chain-of-trust |
 | Caps | `0x16` | Capability query |
 | Clock boost | `0x20` | Clock request |
-| PRC | `0x13` | GH100 only; not sent here |
+| PRC | `0x13` | Knob protocol; the driver does not send it |
 
-Nine other NVDM types are defined and never sent. There is no memory, fuse,
-register, or debug command. FSP state is read out-of-band from scratch registers
-and CMS2, not through a command. See [the static FSP
+Nine other NVDM types are defined and never sent. The driver has no memory,
+fuse, register, or debug command. FSP state is read out-of-band from scratch
+registers and CMS2, not through a command. See [the static FSP
 pass](../experiments/08_assessment-and-cross-checks.md#087-static-pass-over-feat-and-fsp).
+
+**PRC answers on a retail 5090.** The nova-core FSP documentation describes
+Product Reconfiguration Control (PRC) as an API exposed through the FSP's
+Management Partition "that allows querying and modifying device configuration
+without firmware updates". A knob has an active value and a persistent value
+stored in InfoROM. The documented examples are virtual GPU (vGPU) mode,
+error-correcting code (ECC) enable, confidential computing mode, and NVLink
+configuration. The read sub-command is `0x0c`, and no write is documented
+([FSP and Secure Boot](https://docs.kernel.org/gpu/nova/core/fsp.html)). The
+driver never sends PRC, and the static pass took it for GH100-only. A public
+driver issue (open-gpu-kernel-modules #1442) reports the FSP on a retail 5090
+answering it from a private harness: two knob writes survived their cleanup
+writes, and a stale WPR2 state outlived a power cycle. No experiment here
+sends PRC.
 
 **Framing.**
 
@@ -374,10 +400,11 @@ pass](../experiments/08_assessment-and-cross-checks.md#087-static-pass-over-feat
   inventory](../experiments/07_plaintext-corpus.md#072-no-fsp-or-bootrom-image-ships).
 - **The host-driven FMC bootstrap is deadlocked by design.**
   `RmDisableCotCmd=0x10` selects `_kgspBootstrapGspFmc_GH100`, whose first step
-  is a GSP reset. On GB100 that reset requires the level-0 read and write
-  enables in `NV_PGSP_FALCON_RESET_PRIV_LEVEL_MASK` (`0x1103c4`). At cold boot
-  those bits are clear, and only running GSP firmware clears them. The host
-  cannot reset the GSP it needs to reset to boot it. A failed attempt leaves an
+  is a GSP reset. That reset waits for running GSP firmware to lower
+  `NV_PGSP_FALCON_RESET_PRIV_LEVEL_MASK` (`0x1103c4`) to level 0. The mask
+  reads `0x00000f00` on the bench, so the host cannot write it and cannot reset
+  the GSP it needs to boot ([the GSP Falcon
+  block](03_register-map.md#gsp-falcon)). A failed attempt leaves an
   ioctl that never returns, so treat it as one-shot. See [the boot-input
   keys](../experiments/02_registry-and-static-audit.md#022-boot-input-keys-change-what-the-fmc-receives).
 - **SEC2 hardware is present but empty.** DMEM `0x8401c0`/`0x8401c4` is a real
@@ -388,6 +415,33 @@ pass](../experiments/08_assessment-and-cross-checks.md#087-static-pass-over-feat
   probes](../experiments/03_fecs-and-gr-context.md#031-live-fecs-fsp-and-sec2-probes).
 - **Debug FMC path.** The debug FMC path requires debug fuse state and a
   debug-signed image. No public method enters that state on a retail 5090.
+
+## HS-binary load
+
+After boot, GSP-RM can ask the host driver to run a Heavy-Secured (HS) binary
+on the GSP's falcon core. This path comes from the driver source and the
+nova-core documentation; no experiment here has caught the event.
+
+- **The event.** GSP-RM sends the remote procedure call (RPC) event
+  `GSP_LOAD_EXEC_HS_BINARY` (`0x1027`). The 595.91.07 kernel module handles it
+  with `kgspLoadAndExecuteHsBinary_GA102`, and GB202 takes that implementation.
+  Turing, GA100, and the virtual-function variant get a stub that returns
+  `NV_ERR_NOT_SUPPORTED`.
+- **What the driver does.** It waits for the RISC-V core to suspend, resets the
+  falcon core, copies the code into secure instruction memory (IMEM) and the
+  data into data memory (DMEM) from framebuffer addresses that GSP-RM names,
+  programs the boot-ROM registers for signature validation, starts the core,
+  waits for a halt, and resumes the RISC-V core.
+- **What nova-core says.** The GSP has a falcon core and a RISC-V core, and one
+  runs at a time. On GA102 and later the binary is one that GSP-RM has placed
+  in the framebuffer. The r000 GSP-RM needs one during boot (the nova-core
+  falcon-binary series of 2026-11-19).
+- **Not measured.** Whether GSP-RM raises the event on 595.91.07, where the
+  source buffers sit relative to the WPR, and whether the boot ROM's signature
+  covers the DMEM data.
+
+The boot ROM verifies the code, so the path is a surface to map, not a
+primitive.
 
 ## Failure modes
 
@@ -400,6 +454,11 @@ The boot-specific codes are `0x83d`, `0xd9`, `0xd6`, `0x827`, `0x82e`, `0x885`,
 - **Hangs.** A bad `SRMeta.magic` leaves no host-visible log.
 - **Hard wedges.** An undersized heap wedges GSP-RM after about 2.7 million
   retries.
+
+`0x83d` is the odd one out. Withholding the vidmem FRTS region with
+`RmDisableCotCmd=0x4` returns it on both cards, which shows the FMC consumes
+the FRTS location ([the boot-input
+keys](../experiments/02_registry-and-static-audit.md#022-boot-input-keys-change-what-the-fmc-receives)).
 
 The full code and sentinel reference is in
 [Errors and logging](08_errors-and-logging.md).
@@ -437,6 +496,8 @@ inventory](../experiments/07_plaintext-corpus.md#072-no-fsp-or-bootrom-image-shi
 | Host-driven FMC bootstrap deadlock | [02.2 boot-input keys](../experiments/02_registry-and-static-audit.md#022-boot-input-keys-change-what-the-fmc-receives) |
 | FSP command surface and framing | [08.7 static FSP pass](../experiments/08_assessment-and-cross-checks.md#087-static-pass-over-feat-and-fsp) |
 | SEC2 memory windows | [03.1 live SEC2 probes](../experiments/03_fecs-and-gr-context.md#031-live-fecs-fsp-and-sec2-probes) |
+| HS-binary load path | Not measured; the 595.91.07 driver source and the nova-core documentation |
+| PRC on a retail 5090 | Not measured; public driver issue 1442 |
 
 The rate-control side of the boot is in
 [Privilege and rate control](02_privilege-and-rate-control.md). The memory
@@ -452,6 +513,7 @@ layout behind the COT placement is in
 | FMC | First-stage mutable GPU firmware; signed, encrypted; runs in Heavy Secure |
 | GSP-RM | Main GPU firmware; plaintext; runs in Light Secure |
 | COT | Chain-of-trust message the host sends to the FSP |
+| PRC | Product Reconfiguration Control; the FSP's knob protocol |
 | `WprMeta` | 256-byte host boot descriptor consumed by the FMC |
 | `SRMeta` | 256-byte host suspend/resume descriptor consumed by secure firmware |
 | FRTS | Firmware runtime state region inside the WPR |

@@ -27,9 +27,10 @@
   in the WPR heap.
 - The GSP, FSP, and SEC2 EMEM windows are small and mostly empty or blocked.
   None exposed Heavy Secure (HS) data in the steady-state samples.
-- Two reads can wedge the GPU: a BAR0 page scan of `0x300000`–`0x400000`, and
-  BAR1 framebuffer reads. Through the debugger read path, two more windows
-  crash GSP-RM outright: `0x42f900`–`0x431004` and the `0x525200` batch.
+- Two reads can wedge the GPU: a page scan of BAR0 `0x300000`–`0x400000`
+  through a direct mapping, and BAR1 framebuffer reads. Through the debugger
+  read path, two more windows crash GSP-RM outright: `0x42f900`–`0x431004` and
+  the `0x525200` batch.
 
 **In this spec.**
 
@@ -71,9 +72,13 @@ enabler](../experiments/27_p2p-peer-access.md#271-peer-to-peer-is-live-on-the-be
 the window is one-to-one with framebuffer over the client address space: BAR1
 offset `X` reads FB offset `X` for `X` in `[0, 0x7d6e00000)`. The window is
 `memmgrGetClientFbAddrSpaceSize` rounded down to 2 MiB, so it stops below the
-reserved top of FB. The WPR starts above it, and no BAR1 offset reaches the
-protected region ([the window
+reserved top of FB. At the stock COT offset the WPR starts above it, and no
+BAR1 offset reaches the protected region ([the window
 geometry](../experiments/27_p2p-peer-access.md#274-the-static-bar1-window-stops-below-the-wpr)).
+A COT offset of `0x40000000` moves the layout down 1 GiB, to
+`nonWprHeap = 0x7a8e20000` and `frts = 0x7b5e00000`
+([COT placement](01_boot-chain.md#cot-v2)). By the layout formula the WPR base
+moves to `0x7a9120000`, inside the window. That combination is untested.
 
 The [BAR1 probe](../experiments/08_assessment-and-cross-checks.md#082-direct-bar1-framebuffer-read-probe)
 mapped four FB offsets read-only. All four returned zeros:
@@ -97,13 +102,18 @@ the correct host FB path.
 | BAR0 MMIO | registers | reads and writes the documented blocks |
 | BAR0 PRAMIN, 64 KiB at `0x700000` | framebuffer physical addresses | reads the non-WPR heap correctly |
 | BAR1, dynamic VAS | BAR1 VAS offsets, not PA | zeros during boot; no boot-time VAS |
-| BAR1, static window | client FB `[0, 0x7d6e00000)`, one-to-one | reads client FB; WPR is above the window |
+| BAR1, static window | client FB `[0, 0x7d6e00000)`, one-to-one | reads client FB; the WPR is above the window at the stock COT offset |
 
-**Hazards.** A read-only page scan of BAR0 `0x300000`–`0x400000` on a live GSP
-coincides with Xid 13 → Xid 120 → Xid 154 on both cards. Causation is not proven,
-but the working rule is: do not scan that aperture while the driver owns the GPU;
-read the flash through the single known-good window at `0x338000`. BAR1 FB reads
-also end in `GPU requires reset`. Budget a forced reboot for either.
+**Hazards.** A read-only page scan of BAR0 `0x300000`–`0x400000` through a
+direct mapping, on a live GSP, coincides with Xid 13 → Xid 120 → Xid 154 on
+both cards. Causation is not proven, but the working rule is for a direct
+mapping: do not scan that aperture directly while the driver owns the GPU; read
+the flash through the single known-good window at `0x338000`. A read through
+the debugger class's global register path crossed `0x300000`–`0x4fffff` once
+and the card stayed up ([the GR
+map](../experiments/11_falcon-and-gr-window-probe.md#114-the-space-above-the-window-is-the-vbios-rom)).
+BAR1 FB reads also end in `GPU requires reset`. Budget a forced reboot for
+either.
 
 Through the CUDA debugger read path the crash is attributed, not coincident:
 reads in `0x42f900`–`0x431004` and the batch at `0x525200`–`0x532c00` fault
@@ -308,6 +318,9 @@ forced reboot, and a cold power cycle if WPR2 survives.
   the RM objects are in the WPR heap. A runtime view needs GSP-RM cooperation (an
   RPC that reads or copies its heap) or a PL3 primitive.
 - The high-entropy 1.6 MiB allocation in the non-WPR heap is unidentified.
+- Whether the static BAR1 window reaches the WPR at a relocated COT offset. At
+  `0x40000000` the layout formula puts the WPR base at `0x7a9120000`, inside
+  the window ([COT placement](01_boot-chain.md#cot-v2)).
 - The exact gate on the FSP core EMEM pointer is likely `0x8f0a90`, but it was not
   proven by a controlled gate test.
 - The PRISCV ICD reads the RM code segment after a halt, not the WPR. Its limits

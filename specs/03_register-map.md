@@ -325,6 +325,9 @@ test](../experiments/05_fmc-fsp-boot-inputs.md#0521-plm-re-lock-is-autonomous-de
   `FEAT_OVR_ECC_2`, static feature words, not counters.
 - The PRO 6000 reads `0xaa2a2aaa` at `0x823810` and `0x022aaaaa` at `0x82382c`.
   Those track its ECC feature set, not the rate selector.
+- `0x823b00` is unread on GB202. The public CMP 170HX notes list a `FEAT2 PLM`
+  for the row remapper at that offset on Ampere, with value `0xffffff8f`. The
+  GB202 bank map ends at `0x8238b0`.
 
 ### Cross-part FEAT values
 
@@ -351,7 +354,10 @@ dump](../experiments/08_assessment-and-cross-checks.md#0810-an-rtx-pro-6000-refe
 a second card reads the same `READOUT_1` and PLM/fuse values and differs in its
 runtime and per-card words. The A100 SXM4 40 GB is the only `0x823800` outlier
 at `0x0000abcf`. The A100 and the two PRO 6000s are the full-rate references:
-`FEAT_READOUT_1 = 0` with every arithmetic fuse at `0`.
+`FEAT_READOUT_1 = 0` with every arithmetic fuse at `0`. Public dumps from
+GB203M, a GB205 laptop (`10de:2f18`), and a mobile GB206 (`10de:2d58`) read
+the same `FEAT_OVR_PLM`, `FEAT_READOUT_1`, and `FUSE_SS_FMLA32` as the GB202
+column (nv-uefi-unlocker issue 283 and pull request 289).
 
 ## FECS
 
@@ -379,6 +385,11 @@ return `0xBADF5040` except `0x40940c = 0x7ff`, so the block is not a falcon core
 | `0x00409b00` / `04` | DP/companion readout | `0x007e0f0a` in the first probe; `0x80000130` through the debugger class later; state-dependent |
 | `0x00409b74` / `b7c` | implemented | `0xe8` / `0xfffffbff`, PLM-shaped |
 | `0x00409b78` | implemented | `0` |
+
+The RM's read decoder has a write-side twin for chip variants `{5..9}`,
+`FUN_ram_015fee64`, which writes `0x9664` and `0x966C`. Nothing in the image
+reads either offset (this repo's tracker, issue 3). GB202 is variant `0x02`,
+so it takes the [`SS0`/`SS1` writer](#ss0-and-ss1) instead.
 
 Probe summary:
 
@@ -815,9 +826,9 @@ The error-code taxonomy is in
   power-on per card, and the words differ across cards.
 - Open: whether `0x823800` is an alias or a second PLM; the exact meaning of
   `0x8238b0` (`0x12800541` on the 5090, `0x1c5f331f` and `0x0db4b1c3` on two PRO
-  6000s); the engine names for the census families and which candidate is the
-  PMU; the 16-byte constant at `0x8f0ab0`; the
-  128-dword CMS2 table; whether the SEC2 DMEM is larger than 8 KB or masked.
+  6000s); whether `0x823b00` exists on GB202; the 16-byte constant at
+  `0x8f0ab0`; the 128-dword CMS2 table; whether the SEC2 DMEM is larger than 8
+  KB or masked.
 - The census map is complete below `0x1000000` for the falcon signature, and
   at `0x100` stride for `0x0`–`0x42f804` and `0x500000`–`0x525100`. The bands
   `0x42f804`–`0x500000` and `0x525200`–`0x1000000` are unscanned: the first

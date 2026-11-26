@@ -235,7 +235,7 @@ The image layout explains the aperture:
 | ELF data | `p_vaddr 0x04000000`, `filesz 0x1A1000`, RW |
 | entry | `0x01A0F3DA` |
 | runtime VA | link VA + `0x92000000` |
-| file offset | link VA − `0x00E71000` |
+| file offset | link VA − `0x00E71000`, inside the code segment only |
 
 The halted PC and `ra` translate as follows; both `RDM` reads match the extracted
 image.
@@ -261,7 +261,7 @@ mirror, `ICD_CMD`, the Falcon `ENGINE`, and the reset PLM every 100 µs.
 | 0–1.6 ms | `0xbadf4100` | `0xbadf4100` | `0xbadf4100` | `0xbadf4100` | `0xbadf4100` |
 | 1.6–155 ms | `0x180` | `0xbadf5620` | `0xbadf5620` | `0xbadf5720` | `0x00000f00` |
 | ~155 ms | `0x180` | `0xefd0xxxx` | `0` | `0xbadf5720` | `0x00000f00` |
-| ~158 ms | `0x180` | `0x9300xxxx` | `0` | `0xbadf5720` | `0x00000f00` |
+| ~155.8 ms | `0x180` | `0x9300xxxx` | `0` | `0xbadf5720` | `0x00000f00` |
 
 At the unblock, the first valid PCs are the boot image at `0xefd00000`, which is
 `0x47000` bytes, the host-supplied `GspRmBoot` image. GSP-RM starts 0.5–0.6 ms
